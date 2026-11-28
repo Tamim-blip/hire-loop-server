@@ -30,10 +30,92 @@ export async function connectToMongoDB() {
 const connectedDB = await connectToMongoDB()
 const db = connectedDB.db('hire-loop-app')
 const users = db.collection("user")
+const sessions = db.collection("session")
 const jobs = db.collection("jobs")
 const application = db.collection("application")
 const payment = db.collection("payments")
 
+
+const verifyToken = async(req, res, next) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    return res.status(401).send({
+      message: "Unauthorized",
+    });
+  }
+
+  const token = authHeader.split(" ")[1];
+
+  if (!token) {
+    return res.status(401).send({
+      message: "Unauthorized",
+    });
+  }
+
+
+  const query = {token}
+
+  const session = await sessions.findOne(query)
+  if(!session){
+     return res.status(401).send({
+      message: "Unauthorized",
+    });
+  }
+
+  const userId = session.userId
+
+  const userQuery = {_id : new ObjectId(userId)}
+  const user = await users.findOne(userQuery)
+  if(!user){
+     return res.status(401).send({
+      message: "Unauthorized",
+    });
+  }
+
+  req.user = user
+
+
+
+  next();
+};
+
+
+
+const verifySeeker = async(req, res, next) => {
+
+  if(req.user.role !== "seeker"){ 
+     return res.status(403).send({
+      message: "Forbiden",
+    });
+  }
+
+  next()
+}
+
+
+const verifyRecruiter = async(req, res, next) => {
+
+  if(req.user.role !== "recruiter") {
+     return res.status(403).send({
+      message: "Forbiden",
+    });
+  }
+
+  next()
+}
+
+
+const verifyAdmin = async(req, res, next) => {
+
+  if(req.user.role !== "admin"){
+    return res.status(403).send({
+      message: "Forbiden",
+    });
+  }
+
+  next()
+}
 app.get("/", (req, res) => {
     res.send("Hello world")
 })
@@ -44,7 +126,7 @@ app.get("/users", async (req, res) => {
     res.send(result)
 })
 
-app.post("/jobs", async (req, res) => {
+app.post("/jobs", verifyToken, verifyRecruiter, async (req, res) => {
 
     const jobData = req.body
 
@@ -140,7 +222,7 @@ app.delete("/jobs/:id", async (req, res) => {
 
 
 
-app.post("/applications", async(req, res) => {
+app.post("/applications", verifyToken, verifySeeker, async(req, res) => {
   const data = req.body
 
   const result = await application.insertOne(data)
@@ -164,8 +246,9 @@ app.patch("/applications/:id", async(req, res) => {
 })
 
 
-app.get("/applications", async (req, res) => {
+app.get("/applications", verifyToken, async (req, res) => {
 
+  
   const query = {}
 
   if(req.query.userId){
@@ -174,6 +257,13 @@ app.get("/applications", async (req, res) => {
 
 
   if(req.query.jobId){
+
+    const jobQuery = {_id : new ObjectId(req.query.jobId)}
+    const job = await jobs.findOne(jobQuery)
+
+    if(job.recruiterId !== req.user._id.toString() && req.user.role !== "admin"){
+      res.status(403).send({message : "Forbiden"})
+    }
     query.jobId = req.query.jobId
   }
 
@@ -390,7 +480,7 @@ app.get("/user/:id/premium", async(req, res) => {
 })
 
 
-app.patch("/user/:id/role", async(req, res) => {
+app.patch("/user/:id/role", verifyToken, verifyAdmin, async(req, res) => {
 
   const id = req.params.id
 
